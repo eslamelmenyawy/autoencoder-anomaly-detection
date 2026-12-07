@@ -4,7 +4,7 @@
 
 **Unsupervised defect detection and localisation, from training to a production REST API.**
 
-Train on *good* parts only. Detect and localise scratches, cracks, dents and stains it has never seen.
+Train on *good* parts only. Detect and localise defects the model has never seen.<br/>Benchmarked on the real **MVTec AD bottle** dataset: image AUROC up to **0.995**.
 
 [![CI](https://github.com/eslamelmenyawy/autoencoder-anomaly-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/eslamelmenyawy/autoencoder-anomaly-detection/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.10%20|%203.11%20|%203.12-blue)
@@ -14,9 +14,9 @@ Train on *good* parts only. Detect and localise scratches, cracks, dents and sta
 ![FastAPI](https://img.shields.io/badge/FastAPI-REST%20API-009688)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
-<img src="docs/images/examples_memae.png" width="720" alt="Input, reconstruction, anomaly heatmap and ground truth for each defect type"/>
+<img src="docs/images/mvtec_bottle_examples.png" width="720" alt="Input, reconstruction, anomaly heatmap and ground truth for each defect type"/>
 
-<sub>MemAE on the held-out test set: input · reconstruction · anomaly heatmap · ground-truth mask</sub>
+<sub>MVTec AD bottle test set: input · reconstruction · anomaly heatmap · ground-truth mask</sub>
 
 </div>
 
@@ -40,39 +40,54 @@ This repository is a complete, production-style implementation of that idea:
 
 ---
 
-## Results
+## Results: MVTec AD — bottle
 
-All numbers below were produced by this code on the included synthetic perforated-metal dataset: 400 normal training images, 160 test images (60 normal, 100 defective across 4 defect types), 128×128 input, 40 epochs, trained on a 2-core cloud CPU (about 20 minutes per model).
+All three models trained with this code on the real [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) **bottle** category: 209 good training images (10% held out for validation and threshold calibration), 83 test images (20 good, 63 defective across 3 defect types), 128×128 input, 200 epochs, NVIDIA RTX 4060.
 
-| Model | Params | Image AUROC | Image AP | Pixel AUROC | F1 @ calibrated threshold | False alarms (of 60 good) | Latency (CPU) |
-|---|---|---|---|---|---|---|---|
-| ConvAE | 6.6M | **0.985** | **0.993** | **0.993** | 0.964 | **0** | 35.7 ms |
-| VAE | 2.4M | **0.985** | **0.993** | **0.993** | **0.975** | 1 | 33.6 ms |
-| MemAE | 2.5M | 0.984 | 0.992 | **0.993** | 0.964 | **0** | **26.7 ms** |
+| Model | Params | Image AUROC | Pixel AUROC | F1 @ calibrated threshold | Missed defects (of 63) | False alarms (of 20 good) |
+|---|---|---|---|---|---|---|
+| ConvAE | 6.6M | 0.993 | **0.969** | **0.960** | **3** | 2 |
+| VAE | 2.4M | **0.995** | 0.964 | 0.959 | 5 | **0** |
+| MemAE | 2.5M | 0.988 | 0.958 | 0.950 | 6 | **0** |
 
-<sub>Image AUROC / AP: image-level detection. Pixel AUROC: defect localisation against ground-truth masks. F1 uses the threshold calibrated on validation **normal** images only, so it reflects real deployment behaviour. Latency: batch of 1, PyTorch, 2-core cloud CPU — expect far lower on a GPU or with OpenVINO.</sub>
+<sub>Image AUROC: image-level detection. Pixel AUROC: defect localisation against the ground-truth masks. F1, missed defects and false alarms use the threshold calibrated on held-out **good** images only (99th percentile), so they reflect real deployment behaviour.</sub>
 
 **Per-defect image AUROC**
 
-| Model | Scratch | Crack | Stain | Dent |
-|---|---|---|---|---|
-| ConvAE | 1.000 | 1.000 | 1.000 | 0.939 |
-| VAE | 1.000 | 1.000 | 1.000 | 0.938 |
-| MemAE | 1.000 | 1.000 | 1.000 | 0.936 |
+| Model | broken_large | broken_small | contamination |
+|---|---|---|---|
+| ConvAE | 1.000 | 1.000 | 0.979 |
+| VAE | 1.000 | 1.000 | **0.986** |
+| MemAE | 1.000 | 1.000 | 0.964 |
+
+**Score distribution and ROC per defect type**
 
 <p align="center">
-  <img src="docs/images/scores_roc_memae.png" width="820" alt="Score distribution and per-defect ROC curves"/>
+  <img src="docs/images/mvtec_bottle_scores_roc_vae.png" width="820" alt="VAE score distribution and per-defect ROC curves"/>
+  <img src="docs/images/mvtec_bottle_scores_roc_conv_ae.png" width="820" alt="ConvAE score distribution and per-defect ROC curves"/>
+  <img src="docs/images/mvtec_bottle_scores_roc_memae.png" width="820" alt="MemAE score distribution and per-defect ROC curves"/>
 </p>
 
-**What the results say**
+### Observations
 
-- **All three detect and localise every scratch, crack and stain** (AUROC 1.000), with pixel AUROC of 0.993: the heatmaps land on the defect, not just the right image.
-- **Dents are the hard case** (AUROC ≈ 0.94). A dark dent that overlaps one of the plate's dark holes is almost indistinguishable from the normal pattern; every one of the 4–7 missed defects is a dent.
-- **The calibrated threshold transfers to unseen data:** chosen from normal validation images only, it gives 0 false alarms for ConvAE and MemAE, and F1 within 0.01 of the best possible (oracle) threshold.
-- **MemAE and VAE reach the same accuracy with ~2.7× fewer parameters** than ConvAE, because their spatial latents replace ConvAE's large fully-connected bottleneck.
-- On this clean synthetic surface the three architectures converge to similar accuracy; their differences are expected to show on harder real textures, which is the next benchmark on the roadmap.
+- **Every broken bottle is detected by all three models** (AUROC 1.000 on broken_large and broken_small), and the heatmaps land on the damaged region, as the pixel AUROC of 0.96–0.97 confirms.
+- **Contamination is the hard case.** All missed defects are contamination: small, low-contrast particles that change only a few pixels of the reconstruction, so their scores sit just above the good bottles (score range ≈ 0.10–0.12 in the histograms).
+- **VAE is the best all-round model for deployment:** highest image AUROC (0.995), zero false alarms on good bottles, and the smallest network (2.4M parameters).
+- **ConvAE misses the fewest defects (3) and localises best** (pixel AUROC 0.969), at the cost of 2 false alarms and ~2.7× more parameters, because of its large fully-connected bottleneck.
+- **MemAE is the most conservative:** zero false alarms but the most missed contamination defects (6). Small contamination is close enough to normal texture that its memory of normal patterns can still reconstruct it, which hides the defect.
+- **The threshold is a tunable trade-off.** For the VAE, the highest-scoring good bottle scores 0.108 and the calibrated threshold is 0.117. Lowering the threshold to 0.109 catches one more contamination defect (4 missed instead of 5) while keeping zero false alarms. `tools/viewer.py` shows this live with a slider.
+- All three models are within 0.007 image AUROC of each other, so on this category the choice depends on the cost of a missed defect versus a false alarm, not on raw accuracy.
 
-> The synthetic dataset makes the whole pipeline reproducible in minutes with no downloads. For benchmarking on real data, point the same configs at [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) — see [Using your own data](#using-your-own-data).
+### Inspection viewer
+
+`tools/viewer.py` plays the test set like a production line: each image is shown with its OK/DEFECT verdict, the defect heatmap and outline only when a defect is flagged, the ground truth, and live counts of caught / missed / false alarms. The threshold can be changed live with a slider or the W/S keys, and the playback can be shuffled and saved as an MP4.
+
+```bash
+pip install opencv-python   # the window needs the GUI build of OpenCV
+python tools/viewer.py --model runs/bottle_vae_200/best.pt --data data/mvtec/bottle/test --shuffle
+python tools/viewer.py --model runs/bottle_vae_200/best.pt --data data/mvtec/bottle/test \
+    --shuffle --seed 42 --threshold 0.109 --no-show --save demo.mp4
+```
 
 ---
 
@@ -98,8 +113,9 @@ flowchart LR
 
 **Training details that matter**
 
-- **SSIM warm-up.** Training starts with pure MSE and linearly ramps in SSIM over the first 10 epochs. With SSIM in the loss from the start, the models collapsed to predicting the mean image (SSIM has weak gradients from that state); the warm-up fixed it.
-- **Avoiding collapse in MemAE and VAE.** A first MemAE with dot-product addressing on one global vector saturated its softmax onto a single slot and output a constant image (AUROC 0.53). Cosine addressing on every spatial position, as in the original paper, fixed it. The dense VAE likewise collapsed to the mean image; a spatial posterior initialised near-deterministic (σ ≈ 0.05) with β = 0.01 trains reliably.
+- **SSIM warm-up.** Training starts with pure MSE and linearly ramps in SSIM over the first 10 epochs. SSIM has weak gradients when the output is still a blurry mean image, so starting with MSE avoids that local minimum.
+- **Float32 loss under mixed precision.** The forward pass runs in float16 (AMP), but the SSIM + L2 loss is computed in float32 outside autocast; SSIM in float16 is numerically unstable and can produce negative losses.
+- **Stable MemAE and VAE.** MemAE uses cosine addressing at every spatial position, as in the original paper, so it cannot collapse onto a single memory slot. The VAE uses a spatial posterior initialised near-deterministic (σ ≈ 0.05) with β = 0.01, which avoids posterior collapse.
 - **Checkpoint selection** uses validation loss on held-out normal images; early stopping is disabled during warm-up.
 - **The scoring head is an `nn.Module`**, so the anomaly map, smoothing and top-k score are exported inside the ONNX graph. Deployment code never re-implements scoring, so there's no train/serve skew.
 
@@ -116,28 +132,32 @@ pip install torch --index-url https://download.pytorch.org/whl/cu121   # or /cpu
 pip install -e ".[train,serve,dev]"
 ```
 
+Download the [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) **bottle** category and extract it to `data/mvtec/bottle`, then:
+
 ```bash
-aead synth --out data/synthetic                                  # 1. generate data (~10 s)
-aead train --config configs/memae.yaml --evaluate                # 2. train + evaluate
-aead export --checkpoint runs/memae/best.pt                      # 3. ONNX (+ --format openvino)
-aead predict --model runs/memae/export/model.onnx \
-             --source data/synthetic/test/crack --out predictions # 4. batch inference + heatmaps
-aead serve --model runs/memae/export/model.onnx                   # 5. REST API on :8000
+aead train --config configs/vae.yaml --data data/mvtec/bottle --name bottle_vae_200 \
+           --epochs 200 --evaluate                                     # 1. train + evaluate
+aead export --checkpoint runs/bottle_vae_200/best.pt                   # 2. ONNX (+ --format openvino)
+aead predict --model runs/bottle_vae_200/export/model.onnx \
+             --source data/mvtec/bottle/test/contamination --out predictions  # 3. batch inference + heatmaps
+aead serve --model runs/bottle_vae_200/export/model.onnx                # 4. REST API on :8000
 ```
 
-Or train, evaluate and export all three models with `make train-all`.
+Use `configs/conv_ae.yaml` or `configs/memae.yaml` (with a different `--name`) to train the other two models. No dataset at hand? `aead synth --out data/synthetic` generates a small synthetic inspection dataset in seconds for a quick pipeline check.
 
 ### REST API
 
 ```bash
-curl -F "file=@data/synthetic/test/scratch/000.png" "http://localhost:8000/predict?heatmap=true"
+curl -F "file=@data/mvtec/bottle/test/broken_large/000.png" "http://localhost:8000/predict?heatmap=true"
 ```
+
+Response format (values depend on the image and model):
 
 ```json
 {
   "filename": "000.png",
-  "score": 0.114479,
-  "threshold": 0.052829,
+  "score": 0.2064,
+  "threshold": 0.1172,
   "is_anomaly": true,
   "label": "ANOMALY",
   "latency_ms": 20.91,
@@ -150,8 +170,8 @@ Interactive docs are at `http://localhost:8000/docs`. `GET /health` and `GET /mo
 ### Docker (inference only, no PyTorch)
 
 ```bash
-aead export --checkpoint runs/memae/best.pt
-docker build -t aead-api --build-arg MODEL_DIR=runs/memae/export .
+aead export --checkpoint runs/bottle_vae_200/best.pt
+docker build -t aead-api --build-arg MODEL_DIR=runs/bottle_vae_200/export .
 docker run -p 8000:8000 aead-api
 ```
 
@@ -170,7 +190,7 @@ your_dataset/
 ```
 
 ```bash
-aead train --config configs/memae.yaml --data path/to/your_dataset --name my_product --evaluate
+aead train --config configs/vae.yaml --data path/to/your_dataset --name my_product --evaluate
 ```
 
 8-bit and 16-bit images (common with industrial cameras) are both supported. See the full guide, with a tuning table for real data, in [docs/CUSTOM_DATASET.md](docs/CUSTOM_DATASET.md). Adjust `image_size`, `channels` and `latent_dim` in the YAML for larger inputs.
@@ -211,6 +231,7 @@ autoencoder-anomaly-detection/
 │   ├── synthetic.py     # synthetic inspection dataset with pixel masks
 │   ├── data.py · datasets.py · config.py · visualize.py · cli.py
 ├── configs/             # conv_ae.yaml · vae.yaml · memae.yaml
+├── tools/viewer.py      # live inspection viewer: heatmaps, threshold slider, MP4 export
 ├── tests/               # unit + end-to-end tests (train → export → API)
 ├── docs/images/         # figures used in this README
 ├── Dockerfile · Makefile · pyproject.toml
@@ -223,20 +244,21 @@ autoencoder-anomaly-detection/
 
 ```bash
 pytest          # 18 tests, ~40 s on CPU
-ruff check src tests
+ruff check src tests tools
 ```
 
 The end-to-end tests train a tiny model, evaluate it, export to ONNX, check that ONNX matches PyTorch, check that the ONNX path never imports PyTorch, and call the REST API.
 
 ---
 
-## Roadmap
+## Future work
 
-- [ ] Benchmark on MVTec AD categories and add the results table
-- [ ] NVIDIA Jetson deployment: ONNX → TensorRT FP16/INT8 engine with on-device latency benchmarks
-- [ ] INT8 post-training quantisation with OpenVINO NNCF and latency comparison
-- [ ] Feature-reconstruction variant on a pretrained backbone (closer to PatchCore-level accuracy)
-- [ ] Industrial camera input (Basler / GenICam) for live line inspection
+- **Harder MVTec AD categories** (metal_nut, screw, carpet, tile) at 256×256 input, where small and textured defects separate the three architectures more clearly
+- **Better contamination detection:** higher input resolution and a smaller top-k ratio so small, low-contrast defects contribute more to the image score
+- **Feature-reconstruction variant** on a pretrained backbone (closer to PatchCore-level accuracy)
+- **NVIDIA Jetson deployment:** ONNX → TensorRT FP16/INT8 engine with on-device latency benchmarks
+- **INT8 quantisation** with OpenVINO NNCF and a latency comparison
+- **Industrial camera input** (Basler / GenICam) for live line inspection
 
 ## References
 
