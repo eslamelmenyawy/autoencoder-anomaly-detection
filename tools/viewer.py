@@ -101,6 +101,13 @@ def text(img, t, x, y, color=WHITE, scale=0.6, thick=1):
     cv2.putText(img, t, (x, y), FONT, scale, color, thick, cv2.LINE_AA)
 
 
+def label(img, t, x, y, scale=0.55):
+    """Text on a dark tag so it stays readable on bright images."""
+    (tw, th), base = cv2.getTextSize(t, FONT, scale, 1)
+    cv2.rectangle(img, (x - 6, y - th - 6), (x + tw + 6, y + base + 2), BG, -1)
+    text(img, t, x, y, WHITE, scale, 1)
+
+
 def centered(img, t, cx, y, color, scale, thick=2):
     (tw, _), _ = cv2.getTextSize(t, FONT, scale, thick)
     text(img, t, cx - tw // 2, y, color, scale, thick)
@@ -159,9 +166,8 @@ def draw(item, idx, total, thr, items, vmax, size, paused, logo):
         x0 = PAD + i * (size + PAD)
         canvas[y0:y0 + size, x0:x0 + size] = panel
         cv2.rectangle(canvas, (x0 - 2, y0 - 2), (x0 + size + 1, y0 + size + 1), verdict_col, 3)
-    text(canvas, "INPUT", PAD + 8, y0 + 24, WHITE, 0.55, 1)
-    text(canvas, "DEFECT MAP" if said_bad else "RESULT", PAD * 2 + size + 8, y0 + 24, WHITE,
-         0.55, 1)
+    label(canvas, "INPUT", PAD + 10, y0 + 26)
+    label(canvas, "DEFECT MAP" if said_bad else "RESULT", PAD * 2 + size + 10, y0 + 26)
 
     # Footer: verdict badge, details and live statistics.
     fy = y0 + size + PAD
@@ -197,7 +203,15 @@ def main():
 
     win = "NextEye inspection viewer"
     if not a.no_show:
-        cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+        try:
+            cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+        except cv2.error:
+            raise SystemExit(
+                "This OpenCV build cannot open windows (opencv-python-headless).\n"
+                "Fix:  pip uninstall -y opencv-python-headless opencv-python && "
+                "pip install opencv-python\n"
+                "Or record without a window:  --no-show --save demo.mp4"
+            ) from None
         cv2.createTrackbar("threshold", win, int(thr / max_score * SLIDER_MAX), SLIDER_MAX,
                            lambda v: None)
     writer, idx, paused = None, 0, False

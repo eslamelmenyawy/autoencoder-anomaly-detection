@@ -14,9 +14,9 @@ Train on *good* parts only. Detect and localise defects the model has never seen
 ![FastAPI](https://img.shields.io/badge/FastAPI-REST%20API-009688)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
-<img src="docs/images/mvtec_bottle_examples.png" width="720" alt="Input, reconstruction, anomaly heatmap and ground truth for each defect type"/>
+<img src="docs/images/nexteye_viewer_demo.gif" width="720" alt="Live inspection viewer: OK/DEFECT verdict, defect outline and heatmap on MVTec AD bottle"/>
 
-<sub>MVTec AD bottle test set: input · reconstruction · anomaly heatmap · ground-truth mask</sub>
+<sub>VAE on the MVTec AD bottle test set in the live inspection viewer (<code>tools/viewer.py</code>): verdict, defect outline, heatmap and running counts</sub>
 
 </div>
 
@@ -60,6 +60,12 @@ All three models trained with this code on the real [MVTec AD](https://www.mvtec
 | VAE | 1.000 | 1.000 | **0.986** |
 | MemAE | 1.000 | 1.000 | 0.964 |
 
+**Example predictions** (input · reconstruction · anomaly heatmap · ground-truth mask)
+
+<p align="center">
+  <img src="docs/images/mvtec_bottle_examples.png" width="720" alt="Input, reconstruction, anomaly heatmap and ground truth for each defect type"/>
+</p>
+
 **Score distribution and ROC per defect type**
 
 <p align="center">
@@ -78,12 +84,20 @@ All three models trained with this code on the real [MVTec AD](https://www.mvtec
 - **The threshold is a tunable trade-off.** For the VAE, the highest-scoring good bottle scores 0.108 and the calibrated threshold is 0.117. Lowering the threshold to 0.109 catches one more contamination defect (4 missed instead of 5) while keeping zero false alarms. `tools/viewer.py` shows this live with a slider.
 - All three models are within 0.007 image AUROC of each other, so on this category the choice depends on the cost of a missed defect versus a false alarm, not on raw accuracy.
 
+> **Limits of this benchmark.** The bottle test set has only 20 good images, so one false alarm moves the false-positive rate by 5%, and each number comes from a single training run (seed 42). Differences below about 0.01 AUROC between the models should be read as a tie. The 0.109 threshold above was read off the test scores to show the trade-off; in deployment the threshold is calibrated on good images only. Bottle is also one of the easier MVTec AD categories; results on harder categories are listed under future work.
+
+**Reproduce:** the exact settings are in `configs/mvtec_bottle_{conv_ae,vae,memae}.yaml`.
+
+```bash
+aead train --config configs/mvtec_bottle_vae.yaml --evaluate
+```
+
 ### Inspection viewer
 
 `tools/viewer.py` plays the test set like a production line: each image is shown with its OK/DEFECT verdict, the defect heatmap and outline only when a defect is flagged, the ground truth, and live counts of caught / missed / false alarms. The threshold can be changed live with a slider or the W/S keys, and the playback can be shuffled and saved as an MP4.
 
 ```bash
-pip install opencv-python   # the window needs the GUI build of OpenCV
+pip uninstall -y opencv-python-headless && pip install opencv-python   # the window needs the GUI build
 python tools/viewer.py --model runs/bottle_vae_200/best.pt --data data/mvtec/bottle/test --shuffle
 python tools/viewer.py --model runs/bottle_vae_200/best.pt --data data/mvtec/bottle/test \
     --shuffle --seed 42 --threshold 0.109 --no-show --save demo.mp4
@@ -135,15 +149,14 @@ pip install -e ".[train,serve,dev]"
 Download the [MVTec AD](https://www.mvtec.com/company/research/datasets/mvtec-ad) **bottle** category and extract it to `data/mvtec/bottle`, then:
 
 ```bash
-aead train --config configs/vae.yaml --data data/mvtec/bottle --name bottle_vae_200 \
-           --epochs 200 --evaluate                                     # 1. train + evaluate
+aead train --config configs/mvtec_bottle_vae.yaml --evaluate         # 1. train + evaluate
 aead export --checkpoint runs/bottle_vae_200/best.pt                   # 2. ONNX (+ --format openvino)
 aead predict --model runs/bottle_vae_200/export/model.onnx \
              --source data/mvtec/bottle/test/contamination --out predictions  # 3. batch inference + heatmaps
 aead serve --model runs/bottle_vae_200/export/model.onnx                # 4. REST API on :8000
 ```
 
-Use `configs/conv_ae.yaml` or `configs/memae.yaml` (with a different `--name`) to train the other two models. No dataset at hand? `aead synth --out data/synthetic` generates a small synthetic inspection dataset in seconds for a quick pipeline check.
+Use `configs/mvtec_bottle_conv_ae.yaml` or `configs/mvtec_bottle_memae.yaml` to train the other two models. No dataset at hand? `aead synth --out data/synthetic` generates a small synthetic inspection dataset in seconds for a quick pipeline check.
 
 ### REST API
 
@@ -230,7 +243,7 @@ autoencoder-anomaly-detection/
 │   ├── api.py           # FastAPI service
 │   ├── synthetic.py     # synthetic inspection dataset with pixel masks
 │   ├── data.py · datasets.py · config.py · visualize.py · cli.py
-├── configs/             # conv_ae.yaml · vae.yaml · memae.yaml
+├── configs/             # conv_ae · vae · memae, plus mvtec_bottle_* (README results)
 ├── tools/viewer.py      # live inspection viewer: heatmaps, threshold slider, MP4 export
 ├── tests/               # unit + end-to-end tests (train → export → API)
 ├── docs/images/         # figures used in this README
