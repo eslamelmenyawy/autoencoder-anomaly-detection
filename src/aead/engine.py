@@ -86,10 +86,13 @@ def _run_epoch(model, loader, device, cfg: Config, ssim_weight: float, optimizer
     use_amp = scaler is not None
     for batch in loader:
         x = batch["image"].to(device, non_blocking=True)
-        with torch.set_grad_enabled(train), \
-                torch.autocast(device_type=device.type, enabled=use_amp):
-            out = model(x)
-            losses = model.loss(x, {k: v.float() for k, v in out.items()}, ssim_weight)
+        with torch.set_grad_enabled(train):
+            with torch.autocast(device_type=device.type, enabled=use_amp):
+                out = model(x)
+            # SSIM in float16 is unstable (can give negative losses), so the loss is
+            # computed in float32, outside autocast.
+            out = {k: v.float() for k, v in out.items()}
+            losses = model.loss(x, out, ssim_weight)
         if train:
             optimizer.zero_grad(set_to_none=True)
             if scaler:
